@@ -1,0 +1,287 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>大老2 結算系統</title>
+
+<style>
+/* ====== 手機直立：整體字體放大 2 倍 ====== */
+html{font-size:200%}
+
+body{
+  margin:0;
+  font-family:"Segoe UI","微軟正黑體";
+  background:#111;
+  color:#eee;
+  padding:16px;
+}
+h1{color:#ffd966}
+
+.card{
+  background:#1e1e1e;
+  padding:16px;
+  border-radius:12px;
+  margin-bottom:20px;
+}
+
+label{font-weight:bold;display:block;margin-top:12px}
+
+input,select,button{
+  width:100%;
+  padding:10px;
+  margin-top:6px;
+  font-size:1rem;
+  background:#2a2a2a;
+  color:#fff;
+  border:1px solid #444;
+  border-radius:8px;
+}
+
+button{
+  margin-top:16px;
+  background:#ffd966;
+  color:#000;
+  font-weight:bold;
+}
+button.danger{background:#ff6b6b}
+
+/* ====== 玩家人數 & 單張金額 同一行 ====== */
+.row{
+  display:flex;
+  gap:12px;
+}
+.row > div{flex:1}
+
+table{
+  width:100%;
+  border-collapse:collapse;
+  margin-top:12px;
+}
+th,td{
+  border:1px solid #444;
+  padding:10px;
+  text-align:center;
+}
+th{background:#333}
+
+.clickable{cursor:pointer}
+.positive{color:#8aff8a;font-weight:bold}
+.negative{color:#ff8a8a}
+
+thead .total th{
+  background:#222;
+  font-size:0.8rem;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🃏 大老2 結算系統</h1>
+
+<div class="card">
+
+  <!-- 玩家人數 & 單張金額 -->
+  <div class="row">
+    <div>
+      <label>玩家人數</label>
+      <select id="playerCount" onchange="buildNames()">
+        <option value="3">3 人</option>
+        <option value="4">4 人</option>
+      </select>
+    </div>
+    <div>
+      <label>單張金額</label>
+      <input type="number" id="price" value="5" inputmode="numeric"
+             oninput="saveState()">
+    </div>
+  </div>
+
+  <label>玩家名字</label>
+  <div id="nameArea"></div>
+
+  <button onclick="createGameTable()">產生玩家列表</button>
+</div>
+
+<div class="card">
+  <div id="gameTable"></div>
+  <div id="roundInfo">請點擊玩家列選擇贏家</div>
+
+  <div style="display:flex;gap:10px;margin-top:12px">
+    <button onclick="nextRound()">✅ 下一局</button>
+    <button class="danger" onclick="clearAll()">🗑 一鍵清除</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>📜 每局歷史紀錄</h2>
+  <table id="historyTable">
+    <thead></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script>
+let players=[];
+let totals={};
+let winnerIndex=-1;
+let rounds=0;
+
+/* ========= 儲存狀態 ========= */
+function saveState(){
+  localStorage.setItem("dalu2_state", JSON.stringify({
+    players, totals, rounds,
+    price: price.value,
+    playerCount: playerCount.value,
+    names:[...nameArea.querySelectorAll("input")].map(i=>i.value),
+    head:historyTable.tHead?.innerHTML||"",
+    body:historyTable.tBodies[0]?.innerHTML||""
+  }));
+}
+
+function loadState(){
+  const raw=localStorage.getItem("dalu2_state");
+  if(!raw)return;
+  const d=JSON.parse(raw);
+
+  players=d.players||[];
+  totals=d.totals||{};
+  rounds=d.rounds||0;
+
+  price.value=d.price??5;
+  playerCount.value=d.playerCount??3;
+
+  buildNames();
+  nameArea.querySelectorAll("input").forEach((i,n)=>i.value=d.names?.[n]||"");
+
+  historyTable.tHead.innerHTML=d.head;
+  historyTable.tBodies[0].innerHTML=d.body;
+}
+
+/* ========= 玩家名字 ========= */
+function buildNames(){
+  nameArea.innerHTML="";
+  for(let i=0;i<playerCount.value;i++){
+    nameArea.innerHTML+=
+      `<input placeholder="玩家${i+1}" oninput="saveState()">`;
+  }
+}
+
+/* ========= 產生遊戲表 ========= */
+function createGameTable(){
+  players=[];
+  winnerIndex=-1;
+
+  let html="<table><tr><th>玩家</th><th>剩餘張數</th><th>倍率</th><th>金額</th></tr>";
+
+  [...nameArea.querySelectorAll("input")].forEach((inp,i)=>{
+    const name=inp.value||`玩家${i+1}`;
+    players.push(name);
+    if(!(name in totals)) totals[name]=0;
+
+    html+=`
+      <tr class="clickable" onclick="setWinner(${i})">
+        <td>${name}</td>
+        <td><input type="number" inputmode="numeric" placeholder="0" oninput="calc()"></td>
+        <td><input type="number" inputmode="numeric" placeholder="1" oninput="calc()"></td>
+        <td id="money${i}">0</td>
+      </tr>`;
+  });
+
+  html+="</table>";
+  gameTable.innerHTML=html;
+
+  if(rounds===0) initHistoryHeader();
+  saveState();
+}
+
+/* ========= 歷史表頭 ========= */
+function initHistoryHeader(){
+  let t="<tr class='total'><th>總計</th>";
+  players.forEach(p=>t+=`<th id="total-${p}">0</th>`);
+  t+="</tr><tr><th>局數</th>";
+  players.forEach(p=>t+=`<th>${p}</th>`);
+  historyTable.tHead.innerHTML=t+"</tr>";
+}
+
+function updateTotalsHeader(){
+  players.forEach(p=>{
+    const v=totals[p];
+    const c=document.getElementById(`total-${p}`);
+    c.textContent=(v>=0?'+':'')+v;
+    c.className=v>=0?'positive':'negative';
+  });
+}
+
+/* ========= 計算 ========= */
+function setWinner(i){winnerIndex=i;calc();}
+
+function calc(){
+  const unit=+price.value;
+  let win=0;
+
+  [...gameTable.querySelectorAll("tr")].forEach((r,i)=>{
+    if(i===0)return;
+    const ins=r.querySelectorAll("input");
+    const c=+ins[0].value||0;
+    const m=(+ins[1].value||1)*c*unit; // ★ 倍率空白=1
+
+    if(i-1!==winnerIndex) win+=m;
+    document.getElementById(`money${i-1}`).innerText=
+      (i-1===winnerIndex?'+':'-')+m;
+  });
+
+  if(winnerIndex>=0){
+    document.getElementById(`money${winnerIndex}`).innerText='+'+win;
+    roundInfo.innerText=`贏家 ${players[winnerIndex]} 本局贏 +${win}`;
+  }
+  saveState();
+}
+
+/* ========= 下一局 ========= */
+function nextRound(){
+  if(winnerIndex<0)return;
+  const unit=+price.value;
+  rounds++;
+  let row=`<tr><td>${rounds}</td>`;
+  let win=0;
+
+  [...gameTable.querySelectorAll("tr")].forEach((r,i)=>{
+    if(i===0)return;
+    const ins=r.querySelectorAll("input");
+    const m=(+ins[0].value||0)*(+ins[1].value||1)*unit;
+    if(i-1!==winnerIndex){totals[players[i-1]]-=m;win+=m;}
+  });
+  totals[players[winnerIndex]]+=win;
+
+  players.forEach((p,i)=>{
+    const val=i===winnerIndex?win:-(
+      (+gameTable.querySelectorAll("tr")[i+1].querySelectorAll("input")[0].value||0)*
+      (+gameTable.querySelectorAll("tr")[i+1].querySelectorAll("input")[1].value||1)*
+      unit
+    );
+    row+=`<td class="${val>=0?'positive':'negative'}">${val>=0?'+':''}${val}</td>`;
+  });
+
+  historyTable.tBodies[0].innerHTML+=row+"</tr>";
+  updateTotalsHeader();
+  saveState();
+  createGameTable();
+}
+
+/* ========= 清除 ========= */
+function clearAll(){
+  if(confirm("確定清除所有資料？")){
+    localStorage.removeItem("dalu2_state");
+    location.reload();
+  }
+}
+
+/* ========= 啟動 ========= */
+buildNames();
+loadState();
+</script>
+
+</body>
+</html>
